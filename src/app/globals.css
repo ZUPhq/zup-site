@@ -27,3 +27,17 @@ body {
 html {
   scroll-behavior: smooth;
 }
+
+/* Click target over the navbar logo (see LogoHomeButton). */
+.logo-home-button {
+  top: 2.3vh;
+  height: 6vh;
+  width: 15vh;
+}
+@media (max-aspect-ratio: 6/5) {
+  .logo-home-button {
+    top: 4.6vh;
+    height: 6.3vh;
+    width: 18vh;
+  }
+}

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import BrushUnderline from "./BrushUnderline";
 
 const FONT_SIZE_RULE = "clamp(1.5rem, 7vw, 7rem)";
 
@@ -9,35 +10,6 @@ const BEATS = [
   "Built to be noticed.",
   "Made to outlast trends.",
 ];
-
-// "creative" rendered inline so its baseline lines up naturally with the
-// surrounding "Your" / "agency". A yellow handdrawn underline with an outer
-// glow sweeps in from left when the section enters the viewport.
-function BrushedCreative({ drawIn }: { drawIn: boolean }) {
-  return (
-    <span className="relative inline-block whitespace-nowrap px-[0.05em]">
-      creative
-      <svg
-        aria-hidden
-        viewBox="0 0 200 20"
-        preserveAspectRatio="none"
-        className="pointer-events-none absolute inset-x-0 bottom-[0.02em] h-[0.18em] w-full"
-        style={{
-          transform: drawIn ? "scaleX(1)" : "scaleX(0)",
-          transformOrigin: "left center",
-          transition: "transform 800ms cubic-bezier(0.22, 1, 0.36, 1)",
-          filter:
-            "drop-shadow(0 0 6px rgba(255, 213, 0, 0.7)) drop-shadow(0 0 14px rgba(255, 213, 0, 0.45))",
-        }}
-      >
-        <path
-          d="M 2 8 Q 30 3 70 5 T 130 6 T 196 8 Q 202 11 196 15 Q 130 17 70 14 T 2 12 Q -2 10 2 8 Z"
-          fill="#ffd500"
-        />
-      </svg>
-    </span>
-  );
-}
 
 // Per-beat opacity, staggered as the scroll progress moves through the
 // section. Beats start revealing at 25% scroll, last finishes by ~70%.
@@ -115,7 +87,7 @@ export default function Statement() {
             className="block whitespace-nowrap"
             style={{ fontSize: FONT_SIZE_RULE }}
           >
-            Your <BrushedCreative drawIn={visible} /> agency.
+            Your <BrushUnderline drawIn={visible}>creative</BrushUnderline> agency.
           </span>
         </h2>
 
@@ -136,10 +108,8 @@ export default function Statement() {
               >
                 <span
                   aria-hidden
-                  className="mr-3 inline-block text-brand-yellow"
-                >
-                  —
-                </span>
+                  className="mr-3 inline-block h-[2px] w-[1em] -translate-y-[0.3em] bg-brand-yellow align-middle"
+                />
                 {beat}
               </p>
             );

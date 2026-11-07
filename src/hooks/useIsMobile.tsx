@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 
 // Mobile-ish heuristic: touch input + viewport <= 1024px wide. Catches phones
 // and small tablets but not desktop laptops in narrow windows.
-const MOBILE_QUERY = "(max-width: 1024px) and (pointer: coarse)";
+export const MOBILE_QUERY = "(max-width: 1024px) and (pointer: coarse)";
 
 export function useIsMobile() {
   // SSR-safe default: assume mobile so the first paint is the lightweight

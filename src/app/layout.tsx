@@ -10,15 +10,17 @@ const inter = Inter({
 
 const poppins = Poppins({
   subsets: ["latin"],
-  weight: ["300", "400", "500", "600", "700"],
+  // Only weight 500 is rendered (ScrollChip label, contact button). Add
+  // weights back here if new Poppins text uses them.
+  weight: ["500"],
   variable: "--font-poppins",
   display: "swap",
 });
 
 export const metadata: Metadata = {
-  title: "Zup! — Your Creative Agency",
+  title: "ZUP | Your Creative Agency",
   description:
-    "Not your marketing agency. Your creative agency. Branding, identity, campaigns — built to be remembered.",
+    "Not your marketing agency. Your creative agency. Branding, identity, campaigns, built to be remembered.",
 };
 
 export const viewport: Viewport = {

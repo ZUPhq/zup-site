@@ -1,13 +1,51 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { Canvas, useFrame, useLoader } from "@react-three/fiber";
-import { Environment } from "@react-three/drei";
-import { EffectComposer, Bloom } from "@react-three/postprocessing";
+import "@/lib/threeCache";
+import {
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentType,
+} from "react";
+import { Canvas, useFrame, useLoader, useThree } from "@react-three/fiber";
 import { SVGLoader } from "three/examples/jsm/loaders/SVGLoader.js";
+import { HDRLoader } from "three/examples/jsm/loaders/HDRLoader.js";
 import * as THREE from "three";
 import { heroScrollState } from "@/hooks/useHeroScroll";
-import { useIsMobile } from "@/hooks/useIsMobile";
+import { MOBILE_QUERY, useIsMobile } from "@/hooks/useIsMobile";
+
+// The bloom pass is desktop-only, so its code is fetched only on desktop,
+// in parallel with the HDR and SVGs instead of inside the main bundle.
+const loadBloom = () => import("./LogoBloom");
+if (typeof window !== "undefined" && !window.matchMedia(MOBILE_QUERY).matches) {
+  void loadBloom();
+}
+
+const ENV_HDR = "/hdr/city.hdr";
+
+// Image-based lighting for the logo, same result as drei's <Environment>
+// with the "city" preset: equirectangular HDR, linear color space, set as
+// scene.environment (intensity 1, no rotation, not used as background).
+function EnvHdr() {
+  const texture = useLoader(HDRLoader, ENV_HDR);
+  const scene = useThree((s) => s.scene);
+  useMemo(() => {
+    texture.mapping = THREE.EquirectangularReflectionMapping;
+    texture.colorSpace = THREE.LinearSRGBColorSpace;
+  }, [texture]);
+  useLayoutEffect(() => {
+    const prev = scene.environment;
+    scene.environment = texture;
+    return () => {
+      scene.environment = prev;
+    };
+  }, [scene, texture]);
+  useEffect(() => () => texture.dispose(), [texture]);
+  return null;
+}
 
 const LIGHTNING_SVG = "/lightning.svg";
 const LOGO_REST_SVG = "/logo-rest.svg";
@@ -246,12 +284,18 @@ function UpMesh({ layout }: { layout: Layout }) {
   );
 }
 
-// Navbar target — combined logo center moves here and shrinks down so it
-// reads as a small wordmark pinned to the top of the viewport.
-// NAVBAR_Y must stay in sync with the value used by NavbarChip so the
-// glass pill wraps the projected 3D logo position exactly.
-const NAVBAR_Y = 1.85;
-const NAVBAR_SCALE = 0.1;
+// Navbar target: the combined logo center moves here and shrinks down so it
+// reads as a wordmark pinned to the top of the viewport. The size is a fixed
+// world-unit height (not a fraction of the hero logo) so it stays readable on
+// phones too, where the hero logo starts out much smaller.
+const NAVBAR_Y_LANDSCAPE = 1.85;
+const NAVBAR_Y_PORTRAIT = 1.75;
+const NAVBAR_HEIGHT_LANDSCAPE = 0.165;
+const NAVBAR_HEIGHT_PORTRAIT = 0.21;
+// The mesh-based assembly center sits slightly left of the logo's true visual
+// center, so the landed wordmark drifts right. Shift it back by a fraction of
+// its own height.
+const NAVBAR_X_CORRECTION = -0.33;
 
 function Logo({ layout }: { layout: Layout }) {
   const groupRef = useRef<THREE.Group>(null);
@@ -262,16 +306,24 @@ function Logo({ layout }: { layout: Layout }) {
 
     const t = heroScrollState.transit;
     const eased = easeInOutCubic(t);
-    const scale = 1 - eased * (1 - NAVBAR_SCALE);
+    const portrait = layout === PORTRAIT;
+    const navbarHeight = portrait
+      ? NAVBAR_HEIGHT_PORTRAIT
+      : NAVBAR_HEIGHT_LANDSCAPE;
+    const navbarY = portrait ? NAVBAR_Y_PORTRAIT : NAVBAR_Y_LANDSCAPE;
+    const navbarScale = navbarHeight / layout.upHeight;
+    const scale = 1 - eased * (1 - navbarScale);
 
     // The visual center of the assembled logo sits between the two meshes.
     const assemblyCenterX = (layout.lightningX + layout.upX) / 2;
     const assemblyCenterY = (layout.lightningY + layout.upY) / 2;
 
     // Where we want that visual center to land in world space — lerps from
-    // the assembled center (transit=0) to (0, NAVBAR_Y) at transit=1.
-    const targetX = assemblyCenterX * (1 - eased);
-    const targetY = assemblyCenterY * (1 - eased) + NAVBAR_Y * eased;
+    // the assembled center (transit=0) to (0, navbarY) at transit=1.
+    const targetX =
+      assemblyCenterX * (1 - eased) +
+      NAVBAR_X_CORRECTION * navbarHeight * eased;
+    const targetY = assemblyCenterY * (1 - eased) + navbarY * eased;
 
     // Because the parent group is scaled, mesh-local positions are scaled
     // too. Subtracting scale*assemblyCenter cancels that so the visual center
@@ -292,6 +344,25 @@ function Logo({ layout }: { layout: Layout }) {
 export default function LightningModel() {
   const layout = useLayout();
   const isMobile = useIsMobile();
+  // Desktop renders the logo only once the bloom code is ready, so the logo
+  // never shows up for a moment without its glow.
+  const [Bloom, setBloom] = useState<ComponentType | null>(null);
+  useEffect(() => {
+    if (isMobile) return;
+    let alive = true;
+    loadBloom().then((m) => {
+      if (alive) setBloom(() => m.default);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [isMobile]);
+  const showLogo = isMobile || Bloom !== null;
+  // The WebGL context is created once, on mount, so its antialias flag must be
+  // decided from the real device right away; useIsMobile() starts at `true`
+  // until its effect runs, which would turn MSAA on for desktops too.
+  // This component is client-only (ssr: false), so window exists here.
+  const [mobileAtMount] = useState(() => window.matchMedia(MOBILE_QUERY).matches);
 
   return (
     <Canvas
@@ -301,7 +372,12 @@ export default function LightningModel() {
       dpr={isMobile ? [1, 1.5] : [1, 2]}
       gl={{
         alpha: true,
-        antialias: !isMobile,
+        // Desktop: edge antialiasing comes from the EffectComposer's
+        // multisampled input buffer, so the default framebuffer needs no MSAA
+        // (saves a full-screen resolve and ~130 MB of GPU memory at retina).
+        // Phones have no composer (no Bloom), so without MSAA here the bolt's
+        // edges are visibly jagged: turn it on for them only.
+        antialias: mobileAtMount,
         powerPreference: "high-performance",
       }}
       style={{
@@ -312,30 +388,36 @@ export default function LightningModel() {
         pointerEvents: "none",
         background: "transparent",
         zIndex: 40,
+        // Phones skip the Bloom pass; a CSS glow on the transparent canvas
+        // follows the logo's silhouette at a fraction of Bloom's GPU cost.
+        filter: isMobile
+          ? "drop-shadow(0 0 6px rgba(255,255,255,0.55)) drop-shadow(0 0 18px rgba(255,255,255,0.22))"
+          : undefined,
       }}
     >
       <ambientLight intensity={0.5} />
       <directionalLight position={[5, 5, 5]} intensity={1.2} />
       <directionalLight position={[-5, -3, -5]} intensity={0.4} />
 
-      <Suspense fallback={null}>
-        <Logo layout={layout} />
-        <Environment preset="city" />
-      </Suspense>
-
-      {/* Bloom is multi-pass full-screen postprocessing — fine on desktop,
-          a major frame-time hit on mobile GPUs. Skip it on touch devices. */}
-      {!isMobile && (
-        <EffectComposer>
-          <Bloom
-            intensity={0.3}
-            luminanceThreshold={0.7}
-            luminanceSmoothing={0.6}
-            mipmapBlur
-            radius={0.6}
-          />
-        </EffectComposer>
+      {showLogo && (
+        <>
+          <Suspense fallback={null}>
+            <Logo layout={layout} />
+          </Suspense>
+          {/* Same "city" HDR as drei's preset, downscaled to 512x256 (same
+              mean radiance; the bolt's roughness blurs reflections anyway),
+              shared with the background canvas. In its own Suspense so the
+              logo appears as soon as its SVGs are in, without waiting for
+              the HDR; image-based lighting fades in when it arrives. */}
+          <Suspense fallback={null}>
+            <EnvHdr />
+          </Suspense>
+        </>
       )}
+
+      {/* Bloom is multi-pass full-screen postprocessing: fine on desktop,
+          a major frame-time hit on mobile GPUs. Skip it on touch devices. */}
+      {!isMobile && Bloom && <Bloom />}
     </Canvas>
   );
 }

@@ -1,5 +1,9 @@
 "use client";
 
+// ARCHIVED: the project cards section. Not rendered on the coming soon page,
+// kept here to bring back later. To restore: import from
+// "@/components/archive/Portfolio" in src/app/page.tsx.
+
 import { useEffect, useRef, useState } from "react";
 
 type Project = {
